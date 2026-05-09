@@ -21,7 +21,21 @@ export default function AdminUsers() {
   const [activitiesLoading, setActivitiesLoading] = useState(false)
 
   useEffect(() => {
-    fetchUsers()
+    // Auto-sync missing users on page load (silent mode), then fetch
+    const initUsers = async () => {
+      try {
+        await syncMissingUsers(true) // silent mode
+      } catch (err) {
+        console.error('Auto-sync failed:', err)
+      }
+      await fetchUsers()
+    }
+    initUsers()
+    
+    // Refresh users every 30 seconds to keep count accurate
+    const interval = setInterval(() => {
+      fetchUsers()
+    }, 30000)
     
     // Realtime subscription to users table
     const subscription = supabase
@@ -37,6 +51,7 @@ export default function AdminUsers() {
     
     return () => {
       subscription.unsubscribe()
+      clearInterval(interval)
     }
   }, [])
 
@@ -58,15 +73,15 @@ export default function AdminUsers() {
   }
 
   // Sync missing users from auth.users to public.users
-  const syncMissingUsers = async () => {
-    setSyncStatus('syncing')
+  const syncMissingUsers = async (silent = false) => {
+    if (!silent) setSyncStatus('syncing')
     try {
       // Get all auth users (admin only)
       const { data: authUsers, error: authError } = await supabase.auth.admin.listUsers()
       
       if (authError) {
         console.error('Error listing auth users:', authError)
-        setSyncStatus('error')
+        if (!silent) setSyncStatus('error')
         return
       }
       
@@ -79,8 +94,10 @@ export default function AdminUsers() {
       
       if (missingUsers.length === 0) {
         console.log('No missing users to sync')
-        setSyncStatus('up_to_date')
-        setTimeout(() => setSyncStatus(''), 2000)
+        if (!silent) {
+          setSyncStatus('up_to_date')
+          setTimeout(() => setSyncStatus(''), 2000)
+        }
         return
       }
       
@@ -104,17 +121,18 @@ export default function AdminUsers() {
       
       if (insertError) {
         console.error('Error inserting users:', insertError)
-        setSyncStatus('error')
+        if (!silent) setSyncStatus('error')
         return
       }
       
       console.log(`Synced ${usersToInsert.length} users successfully`)
-      setSyncStatus('synced')
-      fetchUsers() // Refresh the list
-      setTimeout(() => setSyncStatus(''), 2000)
+      if (!silent) {
+        setSyncStatus('synced')
+        setTimeout(() => setSyncStatus(''), 2000)
+      }
     } catch (error) {
       console.error('Error syncing users:', error)
-      setSyncStatus('error')
+      if (!silent) setSyncStatus('error')
     }
   }
 
@@ -222,6 +240,66 @@ export default function AdminUsers() {
         </div>
       </motion.div>
 
+      {/* Stats Dashboard */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.1 }}
+          className="bg-gradient-to-br from-gold/20 to-gold/5 border border-gold/30 rounded-xl p-4"
+        >
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-white/60 text-sm">Total Users</p>
+              <p className="text-3xl font-bold text-white">
+                {loading ? '...' : users.length}
+              </p>
+            </div>
+            <div className="p-3 bg-gold/20 rounded-lg">
+              <Users2 className="text-gold" size={24} />
+            </div>
+          </div>
+        </motion.div>
+
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.2 }}
+          className="bg-gradient-to-br from-blue-500/20 to-blue-500/5 border border-blue-500/30 rounded-xl p-4"
+        >
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-white/60 text-sm">Admins</p>
+              <p className="text-3xl font-bold text-white">
+                {loading ? '...' : users.filter(u => u.role === 'admin').length}
+              </p>
+            </div>
+            <div className="p-3 bg-blue-500/20 rounded-lg">
+              <Shield className="text-blue-400" size={24} />
+            </div>
+          </div>
+        </motion.div>
+
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.3 }}
+          className="bg-gradient-to-br from-green-500/20 to-green-500/5 border border-green-500/30 rounded-xl p-4"
+        >
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-white/60 text-sm">Regular Users</p>
+              <p className="text-3xl font-bold text-white">
+                {loading ? '...' : users.filter(u => u.role === 'user').length}
+              </p>
+            </div>
+            <div className="p-3 bg-green-500/20 rounded-lg">
+              <User className="text-green-400" size={24} />
+            </div>
+          </div>
+        </motion.div>
+      </div>
+
       <div className="flex flex-col sm:flex-row gap-4">
         <div className="relative flex-1">
           <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gold/60" size={18} />
@@ -245,7 +323,7 @@ export default function AdminUsers() {
         <motion.button
           whileHover={{ scale: 1.02 }}
           whileTap={{ scale: 0.98 }}
-          onClick={syncMissingUsers}
+          onClick={() => syncMissingUsers(false)}
           disabled={syncStatus === 'syncing'}
           className="flex items-center space-x-2 px-4 py-2 bg-gold/20 border border-gold/30 rounded-lg text-gold hover:bg-gold/30 transition-colors disabled:opacity-50"
         >
@@ -256,6 +334,18 @@ export default function AdminUsers() {
              syncStatus === 'up_to_date' ? 'Up to date' : 
              syncStatus === 'error' ? 'Error' : 'Sync Users'}
           </span>
+        </motion.button>
+        
+        <motion.button
+          whileHover={{ scale: 1.02 }}
+          whileTap={{ scale: 0.98 }}
+          onClick={fetchUsers}
+          disabled={loading}
+          className="flex items-center space-x-2 px-4 py-2 bg-white/10 border border-white/20 rounded-lg text-white hover:bg-white/20 transition-colors disabled:opacity-50"
+          title="Refresh user count"
+        >
+          <RefreshCw className={loading ? 'animate-spin' : ''} size={18} />
+          <span>Refresh</span>
         </motion.button>
       </div>
       
